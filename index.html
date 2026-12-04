@@ -1,0 +1,803 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rubik Solver — CFOP · ZZ · Roux · God</title>
+<style>
+:root{--bg:#0f1220;--panel:#171b2e;--panel2:#1e2340;--line:#2c3354;--tx:#e8ebf7;--mut:#9aa3c7;--acc:#5b8cff;--acc2:#7c5cff;--ok:#2fbf71;--bad:#e5484d}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px;padding:14px;height:100vh}
+.stage{position:relative;background:radial-gradient(120% 90% at 50% 20%,#1c2142,#0f1220 70%);border:1px solid var(--line);border-radius:18px;overflow:hidden;min-height:340px}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+.hud{position:absolute;left:12px;top:10px;color:var(--mut);font-size:12px;pointer-events:none}
+.scr{position:absolute;left:12px;right:12px;bottom:10px;text-align:center;font:600 15px/1.4 ui-monospace,Menlo,Consolas,monospace;color:#dfe5ff;pointer-events:none;text-shadow:0 1px 6px #000}
+.timer{position:absolute;right:10px;top:10px;background:rgba(15,18,32,.78);border:1px solid var(--line);border-radius:12px;padding:5px 9px;display:flex;align-items:center;gap:8px;backdrop-filter:blur(6px)}
+.timer b{font:700 17px ui-monospace,Menlo,Consolas,monospace;min-width:64px;text-align:right}
+.timer b.run{color:var(--ok)}
+.timer small{color:var(--mut);font-size:11px}
+.timer button{padding:2px 7px;font-size:12px}
+aside{display:flex;flex-direction:column;gap:12px;overflow:auto;padding-right:2px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px}
+h1{font-size:17px;margin:0 0 2px}
+h3{margin:0 0 8px;font-size:13px;color:var(--mut);font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.sub{color:var(--mut);font-size:12px}
+button,select,input[type=text]{font:inherit;color:var(--tx);background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:7px 11px}
+button{cursor:pointer}button:hover{border-color:var(--acc)}
+button.pri{background:linear-gradient(135deg,var(--acc),var(--acc2));border:0;color:#fff;font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:0 0 auto}
+.row .grow{flex:1 1 120px;min-width:0}
+label{color:var(--mut);font-size:12px}
+input[type=range]{accent-color:var(--acc);flex:1 1 90px}
+.stg{margin-top:8px;border-left:3px solid var(--acc);padding:4px 0 4px 9px;background:rgba(91,140,255,.06);border-radius:0 8px 8px 0}
+.stg .n{font-weight:600;font-size:12.5px}.stg .n i{font-style:normal;color:var(--mut);font-weight:400;margin-left:6px}
+.mv{font:600 13px ui-monospace,Menlo,Consolas,monospace;word-spacing:.15em;line-height:1.7}
+.mv span{padding:1px 2px;border-radius:4px;cursor:pointer}.mv span.cur{background:var(--acc);color:#fff}.mv span.done{color:var(--mut)}
+.tot{margin-top:10px;font-weight:600}.tot em{font-style:normal;color:var(--ok)}
+.err{color:var(--bad);margin-top:6px;white-space:pre-wrap}
+table{border-collapse:collapse;width:100%;font-size:12.5px}td,th{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left}th{color:var(--mut);font-weight:600}
+.status{font-size:12px;color:var(--mut)}
+@media(max-width:860px){body{grid-template-columns:1fr;grid-template-rows:56vh auto;height:auto}aside{overflow:visible}}
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <canvas id="cv"></canvas>
+  <div class="hud"><span id="fps">FPS: –</span> · kéo chuột để xoay góc nhìn · phím: u r f d l b m e s x y z (Shift = ngược)</div>
+  <div class="timer" title="Space: bắt đầu / dừng"><b id="tm">0.00</b><small id="tbest"></small><button id="tbtn">Start</button><button id="trst" title="Reset">⟲</button></div>
+  <div class="scr" id="scr"></div>
+</div>
+<aside>
+  <div class="card">
+    <h1>Rubik Solver</h1>
+    <div class="sub">Scramble ngẫu nhiên theo chuẩn WCA · giải bằng CFOP, ZZ, Roux hoặc God (gần tối ưu).</div>
+    <div class="status" id="status" style="margin-top:6px">Đang chuẩn bị bảng tra…</div>
+  </div>
+  <div class="card">
+    <h3>Scramble</h3>
+    <div class="row"><button class="pri" id="bScr">Scramble WCA mới</button><button id="bRst">Cube đã giải</button></div>
+    <div class="row" style="margin-top:8px"><input class="grow" id="scIn" type="text" placeholder="Nhập scramble, vd: R U R' U' F2"><button id="bApply">Áp dụng</button></div>
+    <div class="err" id="scErr"></div>
+  </div>
+  <div class="card">
+    <h3>Giải</h3>
+    <div class="row"><label>Phương pháp</label>
+      <select id="meth"><option value="cfop">CFOP</option><option value="zz">ZZ</option><option value="roux">Roux</option><option value="god">God's algorithm (ít bước nhất)</option></select></div>
+    <div class="row" style="margin-top:8px"><label>Cross / mặt dưới</label>
+      <select id="cross"><option value="U">Trắng (U)</option><option value="D">Vàng (D)</option><option value="F">Xanh lá (F)</option><option value="B">Xanh dương (B)</option><option value="R">Đỏ (R)</option><option value="L">Cam (L)</option></select></div>
+    <div class="row" style="margin-top:8px"><label>Thời gian God (s)</label><input type="range" id="gt" min="1" max="20" value="4"><b id="gtv">4</b></div>
+    <div class="row" style="margin-top:10px"><button class="pri" id="bSolve" disabled>Giải</button><button id="bCmp" disabled>So sánh cả 4</button></div>
+    <div class="err" id="solErr"></div>
+    <div id="res"></div>
+  </div>
+  <div class="card">
+    <h3>Phát lời giải</h3>
+    <div class="row"><button id="bBegin" title="Về trạng thái trước khi giải">⏮</button><button id="bPrev">◀</button><button class="pri" id="bPlay">▶ Chạy</button><button id="bNext">▶|</button></div>
+    <div class="row" style="margin-top:8px"><label>Tốc độ xoay</label><input type="range" id="spd" min="1" max="30" value="5"><b id="spdv">5</b><span class="sub">nước/giây</span></div>
+    <div class="sub" style="margin-top:6px">Hoạt ảnh tính theo thời gian thật, mượt đến tối đa tần số quét màn hình (màn 120 Hz → 120 fps; xem số FPS ở góc trái).</div>
+  </div>
+  <div class="card sub">Ghi chú: God's algorithm ở đây là thuật toán hai pha (Kociemba) tìm lời giải gần tối ưu (thường ≤ 20 bước), loại bỏ lời giải chỉ là đảo ngược scramble. Lời giải CFOP/ZZ/Roux do máy tính tìm ngắn nhất cho từng giai đoạn nên khác cách giải của người. Mỗi ký hiệu (kể cả M, r) tính là 1 bước; xoay cả khối (x, y, z) không tính.</div>
+</aside>
+<script id="engine">(function (G) {
+'use strict';
+const FACES = 'URFDLB';
+// ======================= HÌNH HỌC & NƯỚC XOAY (54 sticker, bố cục Kociemba) =======================
+const NRM = { U: [0, 1, 0], R: [1, 0, 0], F: [0, 0, 1], D: [0, -1, 0], L: [-1, 0, 0], B: [0, 0, -1] };
+const SP = [], SN = [];
+(function () {
+  const g = {
+    U: (r, c) => [c - 1, 1, r - 1], R: (r, c) => [1, 1 - r, 1 - c], F: (r, c) => [c - 1, 1 - r, 1],
+    D: (r, c) => [c - 1, -1, 1 - r], L: (r, c) => [-1, 1 - r, c - 1], B: (r, c) => [1 - c, 1 - r, -1]
+  };
+  for (const f of FACES) for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) { SP.push(g[f](r, c)); SN.push(NRM[f]); }
+})();
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const MDEF = {};
+for (const f of FACES) { const n = NRM[f]; MDEF[f] = { n, test: p => dot(p, n) === 1 }; MDEF[f.toLowerCase()] = { n, test: p => dot(p, n) >= 0 }; }
+MDEF.M = { n: NRM.L, test: p => p[0] === 0 }; MDEF.E = { n: NRM.D, test: p => p[1] === 0 }; MDEF.S = { n: NRM.F, test: p => p[2] === 0 };
+MDEF.x = { n: NRM.R, test: () => true }; MDEF.y = { n: NRM.U, test: () => true }; MDEF.z = { n: NRM.F, test: () => true };
+function rot(v, n, k) {
+  for (let i = 0; i < k; i++) {
+    const d = dot(n, v), cx = [n[1] * v[2] - n[2] * v[1], n[2] * v[0] - n[0] * v[2], n[0] * v[1] - n[1] * v[0]];
+    v = [d * n[0] - cx[0], d * n[1] - cx[1], d * n[2] - cx[2]];
+  }
+  return v;
+}
+const SLOT = new Map(); for (let i = 0; i < 54; i++) SLOT.set(SP[i].join() + '|' + SN[i].join(), i);
+const SUF = ['', '2', "'"];
+const SRC = {}, DST = {}, BASEOF = {};
+for (const b in MDEF) for (let k = 1; k <= 3; k++) {
+  const d = MDEF[b], src = new Uint8Array(54), dst = new Uint8Array(54);
+  for (let i = 0; i < 54; i++) src[i] = i;
+  for (let p = 0; p < 54; p++) if (d.test(SP[p])) {
+    const q = SLOT.get(rot(SP[p], d.n, k).join() + "|" + rot(SN[p], d.n, k).join()); // cw = -90° quanh pháp tuyến ngoài
+    src[q] = p;
+  }
+  for (let q = 0; q < 54; q++) dst[src[q]] = q;
+  const name = b + SUF[k - 1]; SRC[name] = src; DST[name] = dst; BASEOF[name] = b;
+}
+function applyName(st, name) { const s = SRC[name], o = new Uint8Array(54); for (let q = 0; q < 54; q++) o[q] = st[s[q]]; return o; }
+function applyMoves(st, moves) { for (const m of moves) st = applyName(st, m); return st; }
+function invName(n) { const s = n.slice(1); return n[0] + (s === '' ? "'" : s === "'" ? '' : '2'); }
+function invSeq(a) { return a.slice().reverse().map(invName); }
+function parse(str) {
+  const out = [];
+  for (const tk of String(str).replace(/[()]/g, ' ').split(/\s+/)) {
+    if (!tk) continue;
+    let m = /^([UDLRFB])w(2'|2|')?$/.exec(tk), base, suf;
+    if (m) { base = m[1].toLowerCase(); suf = m[2] || ''; }
+    else { m = /^([UDLRFBudlrfbMESxyz])(2'|2|')?$/.exec(tk); if (!m) throw new Error('Ký hiệu sai: ' + tk); base = m[1]; suf = m[2] || ''; }
+    if (suf === "2'") suf = '2'; out.push(base + suf);
+  }
+  return out;
+}
+const AXIS = { U: 0, D: 0, u: 0, d: 0, E: 0, R: 1, L: 1, r: 1, l: 1, M: 1, F: 2, B: 2, f: 2, b: 2, S: 2 };
+const isFace = n => 'UDLRFB'.indexOf(n[0]) >= 0;
+// gộp các nước cùng trục (chỉ nước mặt); nước khác (M, r, x...) ngắt đoạn
+function reduce(moves) {
+  const out = []; let run = null;
+  const flush = () => { if (!run) return; const ord = run.ax === 0 ? 'UD' : run.ax === 1 ? 'RL' : 'FB'; for (const f of ord) { const p = ((run.p[f] || 0) % 4 + 4) % 4; if (p) out.push(f + SUF[p - 1]); } run = null; };
+  for (const m of moves) {
+    if (!isFace(m)) { flush(); out.push(m); continue; }
+    const ax = AXIS[m[0]], p = m.length === 1 ? 1 : m[1] === '2' ? 2 : 3;
+    if (!run || run.ax !== ax) { flush(); run = { ax, p: {} }; }
+    run.p[m[0]] = (run.p[m[0]] || 0) + p;
+  }
+  flush(); return out;
+}
+// ======================= CUBIE =======================
+const CF = [[8, 9, 20], [6, 18, 38], [0, 36, 47], [2, 45, 11], [29, 26, 15], [27, 44, 24], [33, 53, 42], [35, 17, 51]];
+const EF = [[5, 10], [7, 19], [3, 37], [1, 46], [32, 16], [28, 25], [30, 43], [34, 52], [23, 12], [21, 41], [50, 39], [48, 14]];
+const CC = [[0, 1, 2], [0, 2, 4], [0, 4, 5], [0, 5, 1], [3, 2, 1], [3, 4, 2], [3, 5, 4], [3, 1, 5]];
+const EC = [[0, 1], [0, 2], [0, 4], [0, 5], [3, 1], [3, 2], [3, 4], [3, 5], [2, 1], [2, 4], [5, 4], [5, 1]];
+const range = n => Array.from({ length: n }, (_, i) => i);
+const ident = () => ({ cp: range(8), co: new Array(8).fill(0), ep: range(12), eo: new Array(12).fill(0) });
+function mult(a, b) {
+  const c = { cp: new Array(8), co: new Array(8), ep: new Array(12), eo: new Array(12) };
+  for (let i = 0; i < 8; i++) { c.cp[i] = a.cp[b.cp[i]]; c.co[i] = (a.co[b.cp[i]] + b.co[i]) % 3; }
+  for (let i = 0; i < 12; i++) { c.ep[i] = a.ep[b.ep[i]]; c.eo[i] = (a.eo[b.ep[i]] + b.eo[i]) & 1; }
+  return c;
+}
+function toCubie(col) {
+  const c = ident(), seenC = {}, seenE = {};
+  for (let i = 0; i < 8; i++) {
+    let o = 0; while (o < 3 && col[CF[i][o]] !== 0 && col[CF[i][o]] !== 3) o++;
+    if (o === 3) return null;
+    const c1 = col[CF[i][(o + 1) % 3]], c2 = col[CF[i][(o + 2) % 3]]; let j = -1;
+    for (let k = 0; k < 8; k++) if (CC[k][0] === col[CF[i][o]] && CC[k][1] === c1 && CC[k][2] === c2) j = k;
+    if (j < 0 || seenC[j]) return null; seenC[j] = 1; c.cp[i] = j; c.co[i] = o;
+  }
+  for (let i = 0; i < 12; i++) {
+    const a = col[EF[i][0]], b = col[EF[i][1]]; let j = -1, o = 0;
+    for (let k = 0; k < 12; k++) { if (EC[k][0] === a && EC[k][1] === b) { j = k; o = 0; } else if (EC[k][0] === b && EC[k][1] === a) { j = k; o = 1; } }
+    if (j < 0 || seenE[j]) return null; seenE[j] = 1; c.ep[i] = j; c.eo[i] = o;
+  }
+  return c;
+}
+function cubieToIds(c) {
+  const ids = new Uint8Array(54);
+  for (let f = 0; f < 6; f++) ids[f * 9 + 4] = f * 9 + 4;
+  for (let i = 0; i < 8; i++) for (let k = 0; k < 3; k++) ids[CF[i][(c.co[i] + k) % 3]] = CF[c.cp[i]][k];
+  for (let i = 0; i < 12; i++) for (let k = 0; k < 2; k++) ids[EF[i][(c.eo[i] + k) & 1]] = EF[c.ep[i]][k];
+  return ids;
+}
+function cubieFromIds(S) {
+  const c = ident(), cof = {}, eof = {};
+  for (let j = 0; j < 8; j++) for (let k = 0; k < 3; k++) cof[CF[j][k]] = [j, k];
+  for (let j = 0; j < 12; j++) for (let k = 0; k < 2; k++) eof[EF[j][k]] = [j, k];
+  for (let i = 0; i < 8; i++) { const [j] = cof[S[CF[i][0]]]; let o = 0; while (S[CF[i][o]] !== CF[j][0]) o++; c.cp[i] = j; c.co[i] = o; }
+  for (let i = 0; i < 12; i++) { const [j] = eof[S[EF[i][0]]]; c.ep[i] = j; c.eo[i] = S[EF[i][0]] === EF[j][0] ? 0 : 1; }
+  return c;
+}
+function parity(a) { let p = 0; for (let i = 0; i < a.length; i++) for (let j = i + 1; j < a.length; j++) if (a[i] > a[j]) p ^= 1; return p; }
+function cubieValid(c) {
+  if (c.co.reduce((a, b) => a + b, 0) % 3) return 'Có góc bị xoay sai (tổng xoay góc không hợp lệ).';
+  if (c.eo.reduce((a, b) => a + b, 0) % 2) return 'Có cạnh bị lật sai.';
+  if (parity(c.cp) !== parity(c.ep)) return 'Hai viên bị đổi chỗ (parity sai) — khối không giải được.';
+  return null;
+}
+const SOLVED = new Uint8Array(54); for (let i = 0; i < 54; i++) SOLVED[i] = (i / 9) | 0;
+const MN18 = []; for (const f of FACES) for (const s of SUF) MN18.push(f + s);
+const MC = MN18.map(n => toCubie(applyName(SOLVED, n)));
+// ======================= SỐ HỌC HOÁN VỊ / TỔ HỢP =======================
+function permIdx(a, n) { let idx = 0; for (let i = 0; i < n - 1; i++) { let c = 0; for (let j = i + 1; j < n; j++) if (a[j] < a[i]) c++; idx = idx * (n - i) + c; } return idx; }
+function permFromIdx(idx, n) {
+  const c = new Array(n); c[n - 1] = 0;
+  for (let i = n - 2; i >= 0; i--) { const b = n - i; c[i] = idx % b; idx = Math.floor(idx / b); }
+  const used = new Array(n).fill(false), out = [];
+  for (let i = 0; i < n; i++) { let k = c[i]; for (let v = 0; v < n; v++) if (!used[v]) { if (k === 0) { out.push(v); used[v] = true; break; } k--; } }
+  return out;
+}
+const CB = []; for (let n = 0; n <= 12; n++) { CB[n] = []; for (let k = 0; k <= 4; k++) CB[n][k] = k === 0 ? 1 : n === 0 ? 0 : CB[n - 1][k - 1] + CB[n - 1][k]; }
+const twistOf = c => { let t = 0; for (let i = 0; i < 7; i++) t = 3 * t + c.co[i]; return t; };
+const flipOf = c => { let f = 0; for (let i = 0; i < 11; i++) f = 2 * f + c.eo[i]; return f; };
+function sliceOf(c) { const p = []; for (let i = 0; i < 12; i++) if (c.ep[i] >= 8) p.push(i); return 494 - (CB[p[0]][1] + CB[p[1]][2] + CB[p[2]][3] + CB[p[3]][4]); }
+function cubieFromTwist(t) { const c = ident(); let s = 0; for (let i = 6; i >= 0; i--) { c.co[i] = t % 3; s += c.co[i]; t = Math.floor(t / 3); } c.co[7] = (3 - s % 3) % 3; return c; }
+function cubieFromFlip(f) { const c = ident(); let s = 0; for (let i = 10; i >= 0; i--) { c.eo[i] = f & 1; s += c.eo[i]; f >>= 1; } c.eo[11] = s & 1; return c; }
+function cubieFromSlice(sl) {
+  let rem = 494 - sl; const pos = [];
+  for (let k = 4; k >= 1; k--) { let p = 11; while (CB[p][k] > rem) p--; pos[k - 1] = p; rem -= CB[p][k]; }
+  const c = ident(), isS = new Array(12).fill(false); pos.forEach(p => isS[p] = true);
+  let sv = 8, ov = 0; for (let i = 0; i < 12; i++) c.ep[i] = isS[i] ? sv++ : ov++; return c;
+}
+// ======================= HAI PHA (KOCIEMBA) =======================
+const P2M = [0, 1, 2, 9, 10, 11, 4, 7, 13, 16]; // U U2 U' D D2 D' R2 F2 L2 B2
+let TP = null;
+function makePrune(na, nb, nm, MA, MB) {
+  const T = new Int8Array(na * nb).fill(-1); T[0] = 0; let d = 0;
+  for (;;) {
+    let grew = 0;
+    for (let i = 0; i < T.length; i++) {
+      if (T[i] !== d) continue; const a = (i / nb) | 0, b = i - a * nb;
+      for (let m = 0; m < nm; m++) { const j = MA[a * nm + m] * nb + MB[b * nm + m]; if (T[j] < 0) { T[j] = d + 1; grew++; } }
+    }
+    if (!grew) break; d++;
+  }
+  return T;
+}
+function initTP() {
+  if (TP) return TP;
+  const TW = new Int16Array(2187 * 18), FL = new Int16Array(2048 * 18), SL = new Int16Array(495 * 18);
+  for (let i = 0; i < 2187; i++) { const c = cubieFromTwist(i); for (let m = 0; m < 18; m++) TW[i * 18 + m] = twistOf(mult(c, MC[m])); }
+  for (let i = 0; i < 2048; i++) { const c = cubieFromFlip(i); for (let m = 0; m < 18; m++) FL[i * 18 + m] = flipOf(mult(c, MC[m])); }
+  for (let i = 0; i < 495; i++) { const c = cubieFromSlice(i); for (let m = 0; m < 18; m++) SL[i * 18 + m] = sliceOf(mult(c, MC[m])); }
+  const CPM = new Uint16Array(40320 * 10), EPM = new Uint16Array(40320 * 10), SPM = new Uint8Array(24 * 10);
+  for (let i = 0; i < 40320; i++) {
+    const p = permFromIdx(i, 8);
+    for (let k = 0; k < 10; k++) {
+      const m = MC[P2M[k]], cp = new Array(8), ep = new Array(8);
+      for (let j = 0; j < 8; j++) cp[j] = p[m.cp[j]];
+      for (let j = 0; j < 8; j++) ep[j] = p[m.ep[j]];
+      CPM[i * 10 + k] = permIdx(cp, 8); EPM[i * 10 + k] = permIdx(ep, 8);
+    }
+  }
+  for (let i = 0; i < 24; i++) {
+    const p = permFromIdx(i, 4);
+    for (let k = 0; k < 10; k++) { const m = MC[P2M[k]], q = []; for (let j = 0; j < 4; j++) { const s = m.ep[8 + j]; q.push(s >= 8 ? p[s - 8] : -1); } SPM[i * 10 + k] = q.includes(-1) ? 0 : permIdx(q, 4); }
+  }
+  // 10 nước pha 2 có tập 4 cạnh lát giữa hoán vị riêng: dùng bảng đúng cho mọi nước (U,D không đụng lát giữa)
+  const SPMf = new Uint8Array(24 * 10);
+  for (let i = 0; i < 24; i++) {
+    const p = permFromIdx(i, 4);
+    for (let k = 0; k < 10; k++) {
+      const m = MC[P2M[k]], ep = range(12); for (let j = 0; j < 4; j++) ep[8 + j] = 8 + p[j];
+      const q = []; for (let j = 0; j < 4; j++) q.push(ep[m.ep[8 + j]] - 8); SPMf[i * 10 + k] = permIdx(q, 4);
+    }
+  }
+  TP = { TW, FL, SL, CPM, EPM, SPM: SPMf,
+    PT1: makePrune(2187, 495, 18, TW, SL), PT2: makePrune(2048, 495, 18, FL, SL),
+    PT3: makePrune(40320, 24, 10, CPM, SPMf), PT4: makePrune(40320, 24, 10, EPM, SPMf) };
+  return TP;
+}
+// cube: cubie; o: {maxLen, timeMs, target, avoid (chuỗi canon bị cấm), minLen}
+function twoPhase(cube, o) {
+  const T = initTP(), { TW, FL, SL, CPM, EPM, SPM, PT1, PT2, PT3, PT4 } = T;
+  const t0 = twistOf(cube), f0 = flipOf(cube), s0 = sliceOf(cube);
+  let best = null, bestLen = (o.maxLen || 30) + 1, nodes = 0, stop = false;
+  const deadline = Date.now() + (o.timeMs || 2000), path = [], path2 = [];
+  const ok = (a, b) => { if (b < 0) return true; const fa = (a / 3) | 0, fb = (b / 3) | 0; if (fa === fb) return false; if (fa % 3 === fb % 3 && fa < fb) return false; return true; };
+  function accept() {
+    const names = path.concat(path2).map(m => MN18[m]);
+    if (o.minLen && names.length < o.minLen) return false;
+    if (o.avoid && reduce(names).join(' ') === o.avoid) return false;
+    best = names; bestLen = names.length; if (o.target && bestLen <= o.target) stop = true; return true;
+  }
+  function dfs2(cp, ep, sp, left, last) {
+    if (left === 0) return cp === 0 && ep === 0 && sp === 0 && accept();
+    if ((++nodes & 0xFFF) === 0 && Date.now() > deadline) { stop = true; return false; }
+    for (let k = 0; k < 10; k++) {
+      const m = P2M[k]; if (!ok(m, last)) continue;
+      const ncp = CPM[cp * 10 + k], nep = EPM[ep * 10 + k], nsp = SPM[sp * 10 + k];
+      if (PT3[ncp * 24 + nsp] > left - 1 || PT4[nep * 24 + nsp] > left - 1) continue;
+      path2.push(m); const r = dfs2(ncp, nep, nsp, left - 1, m); path2.pop(); if (r || stop) return r;
+    }
+    return false;
+  }
+  function phase2() {
+    let c = cube; for (const m of path) c = mult(c, MC[m]);
+    const cp = permIdx(c.cp, 8), ep = permIdx(c.ep.slice(0, 8), 8), sp = permIdx(c.ep.slice(8).map(x => x - 8), 4);
+    const dmax = bestLen - 1 - path.length;
+    for (let d = 0; d <= dmax; d++) { path2.length = 0; if (dfs2(cp, ep, sp, d, path.length ? path[path.length - 1] : -1)) return; if (stop) return; }
+  }
+  function dfs1(t, f, s, left, last) {
+    if (stop) return;
+    if (left === 0) { if (t === 0 && f === 0 && s === 0 && (last < 0 || P2M.indexOf(last) < 0)) phase2(); return; }
+    if ((++nodes & 0xFFF) === 0 && Date.now() > deadline) { stop = true; return; }
+    for (let m = 0; m < 18; m++) {
+      if (!ok(m, last)) continue;
+      const nt = TW[t * 18 + m], nf = FL[f * 18 + m], ns = SL[s * 18 + m];
+      if (PT1[nt * 495 + ns] > left - 1 || PT2[nf * 495 + ns] > left - 1) continue;
+      path.push(m); dfs1(nt, nf, ns, left - 1, m); path.pop(); if (stop) return;
+    }
+  }
+  for (let d1 = 0; d1 < bestLen && d1 <= 13 && !stop; d1++) dfs1(t0, f0, s0, d1, -1);
+  return best;
+}
+function randInt(n) { if (G.crypto && G.crypto.getRandomValues) { const a = new Uint32Array(1); G.crypto.getRandomValues(a); return a[0] % n; } return Math.floor(Math.random() * n); }
+function randomCubie() {
+  const sh = a => { for (let i = a.length - 1; i > 0; i--) { const j = randInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const c = ident(); sh(c.cp); sh(c.ep); if (parity(c.cp) !== parity(c.ep)) [c.ep[0], c.ep[1]] = [c.ep[1], c.ep[0]];
+  let s = 0; for (let i = 0; i < 7; i++) { c.co[i] = randInt(3); s += c.co[i]; } c.co[7] = (3 - s % 3) % 3;
+  s = 0; for (let i = 0; i < 11; i++) { c.eo[i] = randInt(2); s += c.eo[i]; } c.eo[11] = s & 1; return c;
+}
+// Scramble WCA: trạng thái ngẫu nhiên đều -> lời giải hai pha -> đảo ngược
+function wcaScramble(timeMs) {
+  for (;;) {
+    const cub = randomCubie(), sol = twoPhase(cub, { maxLen: 22, target: 20, timeMs: timeMs || 1500 }) || twoPhase(cub, { maxLen: 30, timeMs: 4000 });
+    if (!sol || sol.length < 4) continue;
+    return invSeq(sol);
+  }
+}
+// ======================= BỘ GIẢI THEO GIAI ĐOẠN =======================
+function mdesc(bases, order) {
+  const out = [], bl = order || bases;
+  for (const b of bases) for (const s of SUF) { const n = b + s; out.push({ name: n, base: b, dst: DST[n], axis: AXIS[b], ord: bl.indexOf(b) }); }
+  return out;
+}
+const HTM = mdesc(['U', 'R', 'F', 'D', 'L', 'B']);
+const tabCache = {};
+function getTable(ids, MV) {
+  const key = ids.join(',') + '|' + MV.map(m => m.name).join(',');
+  if (tabCache[key]) return tabCache[key];
+  const n = ids.length, tab = new Map(), enc = P => { let k = 0; for (let i = 0; i < n; i++) k = k * 54 + P[i]; return k; };
+  let fr = [Uint8Array.from(ids)]; tab.set(enc(fr[0]), 0); let d = 0;
+  while (fr.length) {
+    const nx = []; d++;
+    for (const P of fr) for (const mv of MV) { const Q = new Uint8Array(n); for (let i = 0; i < n; i++) Q[i] = mv.dst[P[i]]; const k = enc(Q); if (!tab.has(k)) { tab.set(k, d); nx.push(Q); } }
+    fr = nx;
+  }
+  return (tabCache[key] = { ids, tab, enc });
+}
+function posOfIds(S) { const p = new Uint8Array(54); for (let s = 0; s < 54; s++) p[S[s]] = s; return p; }
+function descend(S, ids, MV) { // lời giải tối ưu theo bảng BFS chính xác
+  const T = getTable(ids, MV), pos = posOfIds(S); let P = Uint8Array.from(ids, id => pos[id]); const out = [];
+  let d = T.tab.get(T.enc(P));
+  while (d > 0) {
+    let done = false;
+    for (const mv of MV) { const Q = P.map(v => mv.dst[v]); if (T.tab.get(T.enc(Q)) === d - 1) { P = Q; out.push(mv.name); d--; done = true; break; } }
+    if (!done) throw new Error('descend lỗi');
+  }
+  return out;
+}
+// cands: [{goal:[ids], hs:[{ids, MV}]}]; thử độ sâu tăng dần cho mọi ứng viên, trả về ứng viên ngắn nhất
+function ida(S, cands, MV, maxD, timeMs) {
+  const pos = posOfIds(S), deadline = Date.now() + (timeMs || 8000); let nodes = 0;
+  const prep = cands.map(cd => {
+    const tr = []; const add = id => { if (tr.indexOf(id) < 0) tr.push(id); };
+    cd.goal.forEach(add); cd.hs.forEach(h => h.ids.forEach(add));
+    return { cd, tr, goalIdx: cd.goal.map(id => tr.indexOf(id)), hs: cd.hs.map(h => ({ idx: h.ids.map(id => tr.indexOf(id)), T: getTable(h.ids, h.MV || MV) })) };
+  });
+  for (let D = 0; D <= maxD; D++) for (const pr of prep) {
+    const n = pr.tr.length, Ps = []; for (let i = 0; i <= D + 1; i++) Ps.push(new Uint8Array(n));
+    for (let i = 0; i < n; i++) Ps[0][i] = pos[pr.tr[i]];
+    const path = [];
+    const dfs = (d, last) => {
+      const P = Ps[d], left = D - d;
+      for (const h of pr.hs) { let k = 0; for (let i = 0; i < h.idx.length; i++) k = k * 54 + P[h.idx[i]]; const v = h.T.tab.get(k); if (v === undefined || v > left) return false; }
+      if (left === 0) { for (let i = 0; i < pr.goalIdx.length; i++) if (P[pr.goalIdx[i]] !== pr.tr[pr.goalIdx[i]]) return false; return true; }
+      if ((++nodes & 0x3FFF) === 0 && Date.now() > deadline) throw new Error('hết thời gian');
+      const lm = last >= 0 ? MV[last] : null;
+      for (let mi = 0; mi < MV.length; mi++) {
+        const mv = MV[mi];
+        if (lm && (mv.base === lm.base || (mv.axis === lm.axis && mv.ord < lm.ord))) continue;
+        const Q = Ps[d + 1]; for (let i = 0; i < n; i++) Q[i] = mv.dst[P[i]];
+        path[d] = mi; if (dfs(d + 1, mi)) return true;
+      }
+      return false;
+    };
+    if (dfs(0, -1)) return { cand: pr.cd, moves: path.slice(0, D).map(i => MV[i].name) };
+  }
+  return null;
+}
+// ----- macro (thuật toán) + Dijkstra trên chiếu trạng thái -----
+function cubieOfSeq(str) { return toCubie(applyMoves(SOLVED, parse(str))); }
+function makeMacros(list, check) {
+  const out = [], seen = new Set();
+  for (const s of list) for (const str of [s, invSeq(parse(s)).join(' ')]) {
+    if (seen.has(str)) continue; seen.add(str);
+    const cub = cubieOfSeq(str); if (!check(cub)) continue;
+    out.push({ moves: parse(str), cost: parse(str).length, cub });
+  }
+  return out;
+}
+const U3 = ['U', "U'", 'U2'].map(n => ({ moves: [n], cost: 1, cub: MC[MN18.indexOf(n)] }));
+function macroSearch(c0, macros, proj, goal) {
+  const nodes = [{ c: c0, par: -1, mac: null }], dist = new Map(), buckets = [[0]];
+  dist.set(proj(c0), 0);
+  for (let cost = 0; cost < buckets.length; cost++) {
+    const b = buckets[cost]; if (!b) continue;
+    for (let bi = 0; bi < b.length; bi++) {
+      const id = b[bi], nd = nodes[id], k = proj(nd.c); if (dist.get(k) !== cost) continue;
+      if (goal(nd.c)) { const seq = []; for (let i = id; nodes[i].par >= 0; i = nodes[i].par) seq.unshift(nodes[i].mac); return [].concat(...seq.map(m => m.moves)); }
+      for (const m of macros) {
+        const nc = mult(nd.c, m.cub), nk = proj(nc), nc2 = cost + m.cost, old = dist.get(nk);
+        if (old === undefined || nc2 < old) { dist.set(nk, nc2); nodes.push({ c: nc, par: id, mac: m }); (buckets[nc2] = buckets[nc2] || []).push(nodes.length - 1); }
+      }
+    }
+  }
+  return null;
+}
+const f2lOK = c => { for (let i = 4; i < 8; i++) if (c.cp[i] !== i || c.co[i]) return false; for (let i = 4; i < 12; i++) if (c.ep[i] !== i || c.eo[i]) return false; return true; };
+const blocksOK = c => { for (let i = 4; i < 8; i++) if (c.cp[i] !== i || c.co[i]) return false; for (const i of [4, 6, 8, 9, 10, 11]) if (c.ep[i] !== i || c.eo[i]) return false; return true; };
+const eoKept = c => c.eo.every(v => v === 0);
+const ALGS = {
+  sune: "R U R' U R U2 R'", dsune: "R U R' U R U' R' U R U2 R'", pi: "R U2 R2 F R F' U2 R' F R F'", hOLL: "R U2 R2 U' R2 U' R2 U2 R",
+  fur: "F R U R' U' F'", fur2: "F U R U' R' F'", sexy: "R U R' U' R' F R F'",
+  fr: "R U R' U' R' F R2 U' R' U2 R U' R' F'"
+};
+const PLLA = ["R U R' U' R' F R2 U' R' U' R U R' F'", "F R U' R' U' R U R' F' R U R' U' R' F R F'", "R' F R' B2 R F' R' B2 R2",
+  "R' U L' U2 R U' R' U2 R L", "R U R' F' R U R' U' R' F R2 U' R'", "R U' R U R U R U' R' U' R2", "R2 U R U R' U' R' U' R' U R'",
+  "R2 U2 R U2 R2 U2 R2 U2 R U2 R2", "R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R", "R U' R' U' R U R D R' U' R D' R' U2 R'",
+  "R' U2 R U2 R' F R U R' U' R' F' R2", "R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'", "R' U R U' R' F' U' F R U R' F R' F' R U' R"];
+const lastLayerOK = c => { for (let i = 0; i < 4; i++) { } return f2lOK(c); };
+let MACROS = null;
+function macros() {
+  if (MACROS) return MACROS;
+  const A = ALGS, M = {};
+  const oll = [A.sune, A.dsune, A.pi, A.hOLL, A.fur, A.fur2, "R U2 R' U' R U' R'"];
+  M.oll = makeMacros(oll, lastLayerOK).concat(U3);
+  M.ocll = makeMacros([A.sune, A.dsune, A.pi, A.hOLL], c => f2lOK(c) && eoKept(c)).concat(U3);
+  M.pll = makeMacros(PLLA, c => f2lOK(c) && c.co.every(v => v === 0) && c.eo.every(v => v === 0)).concat(U3);
+  M.cmll = makeMacros(oll.concat(PLLA).concat([A.sexy, A.fr]), blocksOK).concat(U3);
+  return (MACROS = M);
+}
+const projOLL = c => c.co.slice(0, 4).join('') + c.eo.slice(0, 4).join('');
+const projOCLL = c => c.co.slice(0, 4).join('');
+const projPLL = c => c.cp.slice(0, 4).join('') + '|' + c.ep.slice(0, 4).join('');
+const projCMLL = c => c.cp.slice(0, 4).join('') + '|' + c.co.slice(0, 4).join('');
+// ----- chuẩn bị trạng thái giải -----
+const ROT_FOR = { U: ['x2'], D: [], F: ["x'"], B: ['x'], R: ['z'], L: ["z'"] };
+function prepare(colors, crossFace) {
+  const rots = ROT_FOR[crossFace || 'U'] || [];
+  let st = applyMoves(Uint8Array.from(colors), rots); const cmap = [];
+  for (let f = 0; f < 6; f++) cmap[st[f * 9 + 4]] = f;
+  const n = Array.from(st, c => cmap[c]); const cub = toCubie(n);
+  if (!cub) throw new Error('Màu trên khối không hợp lệ (mỗi viên phải đúng bộ màu).');
+  const e = cubieValid(cub); if (e) throw new Error(e);
+  return { rots, cub, S: cubieToIds(cub) };
+}
+function cornerIds(i) { return CF[i].slice(); }
+function edgeIds(i) { return EF[i].slice(); }
+const FLAT = a => [].concat(...a);
+function mkRunner(S0, stages) {
+  let S = S0;
+  return {
+    get S() { return S; },
+    add(name, moves, extra) { moves = reduce(moves); S = applyMoves(S, moves); stages.push(Object.assign({ name, moves }, extra || {})); },
+    cubie() { return cubieFromIds(S); }
+  };
+}
+function macroStage(R, name, mac, proj, goal) {
+  const seq = macroSearch(R.cubie(), mac, proj, goal);
+  if (!seq) throw new Error('Không tìm được thuật toán cho bước ' + name);
+  R.add(name, seq);
+}
+const llGoalOLL = c => c.co.slice(0, 4).every(v => v === 0) && c.eo.slice(0, 4).every(v => v === 0);
+const llGoalPLL = c => { for (let i = 0; i < 4; i++) if (c.cp[i] !== i || c.ep[i] !== i) return false; return true; };
+const PAIRS = [[4, 8], [5, 9], [6, 10], [7, 11]];
+const PAIRN = ['trước-phải', 'trước-trái', 'sau-trái', 'sau-phải'];
+function solveCFOP(S0) {
+  const stages = [], R = mkRunner(S0, stages), M = macros();
+  const crossIds = FLAT([4, 5, 6, 7].map(edgeIds));
+  R.add('Cross', descend(R.S, crossIds, HTM));
+  const crossTab = { ids: crossIds, MV: HTM };
+  let done = [], left = [0, 1, 2, 3];
+  while (left.length) {
+    const base = crossIds.concat(FLAT(done.map(p => cornerIds(PAIRS[p][0]).concat(edgeIds(PAIRS[p][1])))));
+    const cands = left.map(p => { const pid = cornerIds(PAIRS[p][0]).concat(edgeIds(PAIRS[p][1])); return { p, goal: base.concat(pid), hs: [{ ids: pid, MV: HTM }, crossTab] }; });
+    const r = ida(R.S, cands, HTM, 13, 15000); if (!r) throw new Error('F2L: không tìm được lời giải');
+    R.add('F2L ' + (done.length + 1) + ' (' + PAIRN[r.cand.p] + ')', r.moves); done.push(r.cand.p); left = left.filter(x => x !== r.cand.p);
+  }
+  macroStage(R, 'OLL', M.oll, projOLL, llGoalOLL);
+  macroStage(R, 'PLL', M.pll, projPLL, llGoalPLL);
+  return stages;
+}
+// ----- ZZ -----
+let EOL = null;
+function eoline() {
+  if (EOL) return EOL;
+  const T = initTP(), inv = MC.map(m => { const a = new Array(12); for (let i = 0; i < 12; i++) a[m.ep[i]] = i; return a; });
+  const N = 2048 * 144, dist = new Int8Array(N).fill(-1), goal = (0 * 12 + 5) * 12 + 7; dist[goal] = 0; let fr = [goal], d = 0;
+  while (fr.length) {
+    const nx = []; d++;
+    for (const s of fr) { const pb = s % 12, pa = ((s / 12) | 0) % 12, f = (s / 144) | 0;
+      for (let m = 0; m < 18; m++) { const ns = (T.FL[f * 18 + m] * 12 + inv[m][pa]) * 12 + inv[m][pb]; if (dist[ns] < 0) { dist[ns] = d; nx.push(ns); } } }
+    fr = nx;
+  }
+  return (EOL = { dist, inv });
+}
+function solveEOLine(c) {
+  const E = eoline(), T = initTP(); let f = flipOf(c), pa = c.ep.indexOf(5), pb = c.ep.indexOf(7), s = (f * 12 + pa) * 12 + pb, d = E.dist[s]; const out = [];
+  while (d > 0) {
+    for (let m = 0; m < 18; m++) { const ns = (T.FL[f * 18 + m] * 12 + E.inv[m][pa]) * 12 + E.inv[m][pb]; if (E.dist[ns] === d - 1) { f = T.FL[f * 18 + m]; pa = E.inv[m][pa]; pb = E.inv[m][pb]; out.push(MN18[m]); d--; break; } }
+  }
+  return out;
+}
+function blockHs(edges, corners, MV) {
+  const hs = [{ ids: FLAT(edges.map(edgeIds)), MV }];
+  for (const e of edges) hs.push({ ids: FLAT(corners.map(cornerIds)).concat(edgeIds(e)), MV });
+  return hs;
+}
+function solveZZ(S0) {
+  const stages = [], R = mkRunner(S0, stages), M = macros();
+  R.add('EOLine', solveEOLine(R.cubie()));
+  const line = FLAT([5, 7].map(edgeIds));
+  const sides = [['F2L trái', [6, 9, 10], [5, 6], 'LRU'], ['F2L phải', [4, 8, 11], [4, 7], 'RU']];
+  let keep = line.slice();
+  for (const [nm, edges, corners, bases] of sides) {
+    const goal = keep.concat(FLAT(edges.map(edgeIds)), FLAT(corners.map(cornerIds)));
+    let r = null;
+    try { const MV = mdesc(bases.split(''), 'ULR'.split('')); r = ida(R.S, [{ goal, hs: blockHs(edges, corners, MV) }], MV, 16, 15000); } catch (e) { r = null; }
+    if (!r) { const MV = HTM; r = ida(R.S, [{ goal, hs: blockHs(edges, corners, MV) }], MV, 14, 20000); }
+    if (!r) throw new Error('ZZ F2L không tìm được lời giải');
+    R.add(nm, r.moves); keep = goal;
+  }
+  macroStage(R, 'OCLL', M.ocll, projOCLL, c => c.co.slice(0, 4).every(v => v === 0));
+  macroStage(R, 'PLL', M.pll, projPLL, llGoalPLL);
+  return stages;
+}
+// ----- Roux -----
+let LSE = null;
+function lseTable() {
+  if (LSE) return LSE;
+  const MV = mdesc(['M', 'U']), eIdx = [1, 2, 3, 0, 5, 7], stk = eIdx.map(e => EF[e][0]).concat([4, 22, 31, 49, 8]);
+  const slotsE = new Int8Array(54).fill(-1), slotsC = new Int8Array(54).fill(-1);
+  const eSlots = FLAT(eIdx.map(e => EF[e])); eSlots.forEach((s, i) => slotsE[s] = i); [4, 22, 31, 49].forEach((s, i) => slotsC[s] = i); [8, 6, 0, 2].forEach((s, i) => slotsC[s] = i);
+  const enc = P => { let k = 0; for (let i = 0; i < 6; i++) k = k * 12 + slotsE[P[i]]; for (let i = 6; i < 11; i++) k = k * 4 + slotsC[P[i]]; return k; };
+  const tab = new Map(), P0 = Uint8Array.from(stk); tab.set(enc(P0), 0); let fr = [P0], d = 0;
+  while (fr.length) {
+    const nx = []; d++;
+    for (const P of fr) for (const mv of MV) { const Q = P.map(v => mv.dst[v]); const k = enc(Q); if (!tab.has(k)) { tab.set(k, d); nx.push(Q); } }
+    fr = nx;
+  }
+  return (LSE = { MV, stk, tab, enc });
+}
+function solveLSE(S) {
+  const L = lseTable(), pos = posOfIds(S); let P = Uint8Array.from(L.stk, id => pos[id]), d = L.tab.get(L.enc(P)); const out = [];
+  if (d === undefined) throw new Error('LSE: trạng thái ngoài bảng');
+  while (d > 0) for (const mv of L.MV) { const Q = P.map(v => mv.dst[v]); if (L.tab.get(L.enc(Q)) === d - 1) { P = Q; out.push(mv.name); d--; break; } }
+  return out;
+}
+function solveRoux(S0) {
+  const stages = [], R = mkRunner(S0, stages), M = macros();
+  const fbE = [6, 9, 10], fbC = [5, 6], sbE = [4, 8, 11], sbC = [4, 7];
+  const fbGoal = FLAT(fbE.map(edgeIds)).concat(FLAT(fbC.map(cornerIds)));
+  let r = ida(R.S, [{ goal: fbGoal, hs: blockHs(fbE, fbC, HTM) }], HTM, 12, 20000); if (!r) throw new Error('Roux FB: không tìm được');
+  R.add('First Block', r.moves);
+  const MV = mdesc(['U', 'R', 'r', 'M'], ['R', 'r', 'M', 'U']);
+  const sbGoal = fbGoal.concat(FLAT(sbE.map(edgeIds)), FLAT(sbC.map(cornerIds)));
+  r = ida(R.S, [{ goal: sbGoal, hs: blockHs(sbE, sbC, MV) }], MV, 14, 25000); if (!r) throw new Error('Roux SB: không tìm được');
+  R.add('Second Block', r.moves);
+  macroStage(R, 'CMLL', M.cmll, projCMLL, c => { for (let i = 0; i < 4; i++) if (c.cp[i] !== i || c.co[i]) return false; return true; });
+  R.add('LSE (M, U)', solveLSE(R.S));
+  return stages;
+}
+function solveGod(colors, opts) {
+  const p = prepare(colors, 'D'), avoid = opts.avoid || null;
+  const sol = twoPhase(p.cub, { maxLen: 22, timeMs: opts.timeMs || 3000, avoid, minLen: 0 }) || twoPhase(p.cub, { maxLen: 30, timeMs: 5000, avoid });
+  if (!sol) throw new Error('Không tìm được lời giải hai pha.');
+  return [{ name: 'Lời giải gần tối ưu (hai pha)', moves: sol }];
+}
+function solve(colors, method, opts) {
+  opts = opts || {};
+  let stages, rots = [];
+  if (method === 'god') stages = solveGod(colors, opts);
+  else {
+    const p = prepare(colors, opts.cross || 'U'); rots = p.rots;
+    stages = method === 'cfop' ? solveCFOP(p.S) : method === 'zz' ? solveZZ(p.S) : solveRoux(p.S);
+    if (rots.length) stages.unshift({ name: 'Định hướng', moves: rots, rot: true });
+  }
+  // kiểm tra
+  let st = Uint8Array.from(colors); for (const s of stages) st = applyMoves(st, s.moves);
+  let ok = true; for (let f = 0; f < 6; f++) for (let i = 0; i < 9; i++) if (st[f * 9 + i] !== st[f * 9 + 4]) ok = false;
+  const total = stages.reduce((a, s) => a + (s.rot ? 0 : s.moves.length), 0);
+  stages.forEach(s => s.count = s.rot ? 0 : s.moves.length);
+  return { method, stages, total, solved: ok };
+}
+function handle(msg, emit) {
+  try {
+    if (msg.cmd === 'init') { emit && emit({ id: msg.id, progress: 'Đang dựng bảng tra…' }); initTP(); return { id: msg.id, ok: true }; }
+    if (msg.cmd === 'scramble') { initTP(); const s = wcaScramble(); return { id: msg.id, scramble: s }; }
+    if (msg.cmd === 'solve') return Object.assign({ id: msg.id }, solve(msg.colors, msg.method, msg));
+  } catch (e) { return { id: msg.id, error: String(e.message || e) }; }
+}
+const API = { parse, applyName, applyMoves, invName, invSeq, reduce, SOLVED, SRC, DST, SP, SN, MDEF, toCubie, cubieValid, MC, mult, twoPhase, randomCubie, wcaScramble, solve, handle, initTP, macros, cubieFromIds, cubieToIds, prepare, MN18, ident, solveCFOP, solveZZ, solveRoux, SLOT, rot };
+if (typeof module !== 'undefined' && module.exports) module.exports = API; else G.RubikEngine = API;
+})(typeof self !== 'undefined' ? self : globalThis);
+</script>
+<script>
+(function(){
+'use strict';
+const E=RubikEngine, $=id=>document.getElementById(id);
+// ---------- worker ----------
+let worker=null, pending={}, nid=1;
+function startWorker(){
+  try{
+    const src=$('engine').textContent+"\nself.onmessage=function(e){var r=RubikEngine.handle(e.data,function(m){self.postMessage(m)});self.postMessage(r)};";
+    worker=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
+    worker.onmessage=e=>{const m=e.data; if(!m)return; const p=pending[m.id]; if(!p)return; if(m.progress){return;} delete pending[m.id]; m.error?p.rej(new Error(m.error)):p.res(m);};
+    worker.onerror=e=>{console.error(e)};
+  }catch(err){worker=null}
+}
+function call(msg){
+  msg.id=nid++;
+  return new Promise((res,rej)=>{
+    pending[msg.id]={res,rej};
+    if(worker) worker.postMessage(msg);
+    else setTimeout(()=>{const r=E.handle(msg);delete pending[msg.id];r.error?rej(new Error(r.error)):res(r);},20);
+  });
+}
+// ---------- trạng thái cube ----------
+let cur=Uint8Array.from(E.SOLVED), hist=[], scrambleText='';
+const isSolved=s=>{for(let f=0;f<6;f++)for(let i=0;i<9;i++)if(s[f*9+i]!==s[f*9+4])return false;return true};
+function setScramble(moves){cur=E.applyMoves(E.SOLVED,moves);hist=moves.slice();scrambleText=moves.join(' ');$('scr').textContent=scrambleText;clearSolution()}
+// ---------- vẽ 3D ----------
+const cv=$('cv'),ctx=cv.getContext('2d');
+const PAL=['#f4f4f4','#d8321f','#17a34a','#ffd60a','#ff7b00','#1d5fe0'];
+const NS=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+const items=[];
+(function(){
+  for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++){
+    if(!x&&!y&&!z)continue;
+    for(const n of NS){
+      const u=n[0]?[0,1,0]:[1,0,0], v=n[2]?[0,1,0]:[0,0,1].map((q,i)=>n[1]?q:q);
+      const vv=n[0]?[0,0,1]:n[1]?[0,0,1]:[0,1,0];
+      const c=[x+n[0]*.5,y+n[1]*.5,z+n[2]*.5];
+      const q=(h)=>[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>[c[0]+h*(a*u[0]+b*vv[0]),c[1]+h*(a*u[1]+b*vv[1]),c[2]+h*(a*u[2]+b*vv[2])]);
+      const slot=E.SLOT.get([x,y,z].join()+'|'+n.join());
+      items.push({pos:[x,y,z],n,c,black:q(.5),st:slot===undefined?-1:slot,sq:slot===undefined?null:q(.43)});
+    }
+  }
+})();
+let yaw=-0.62,pitch=0.5,W=0,H=0,dpr=1;
+function resize(){dpr=window.devicePixelRatio||1;const r=cv.getBoundingClientRect();W=r.width;H=r.height;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+new ResizeObserver(resize).observe(cv);resize();
+function rotAxis(p,n,a){const c=Math.cos(a),s=Math.sin(a),d=n[0]*p[0]+n[1]*p[1]+n[2]*p[2];
+  return[p[0]*c+(n[1]*p[2]-n[2]*p[1])*s+n[0]*d*(1-c),p[1]*c+(n[2]*p[0]-n[0]*p[2])*s+n[1]*d*(1-c),p[2]*c+(n[0]*p[1]-n[1]*p[0])*s+n[2]*d*(1-c)]}
+let anim=null; // {name,def,ang,start,dur,done}
+function easeIO(t){return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2}
+function draw(now){
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+  const D=9,sc=Math.min(W,H)/5.6,ox=W/2,oy=H/2-14;
+  const view=p=>{const x1=p[0]*cy+p[2]*sy,z1=-p[0]*sy+p[2]*cy;return[x1,p[1]*cp-z1*sp,p[1]*sp+z1*cp]};
+  let ang=0,def=null;
+  if(anim){def=anim.def;ang=anim.ang*easeIO(Math.min(1,(now-anim.start)/anim.dur))}
+  const list=[];
+  for(const it of items){
+    const mv=def&&def.test(it.pos);
+    const tr=p=>view(mv?rotAxis(p,def.n,ang):p);
+    const c=tr(it.c),nv=(()=>{const a=view(mv?rotAxis(it.n,def.n,ang):it.n);return a})();
+    const vx=-c[0],vy=-c[1],vz=D-c[2];
+    if(nv[0]*vx+nv[1]*vy+nv[2]*vz<=0)continue;
+    list.push({it,c,tr});
+  }
+  list.sort((a,b)=>a.c[2]-b.c[2]);
+  ctx.lineJoin='round';
+  const proj=p=>{const k=D/(D-p[2]);return[ox+p[0]*sc*k,oy-p[1]*sc*k]};
+  const path=pts=>{ctx.beginPath();pts.forEach((p,i)=>{const q=proj(p);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])});ctx.closePath()};
+  for(const {it,tr} of list){
+    path(it.black.map(tr));ctx.fillStyle='#0a0a0f';ctx.strokeStyle='#0a0a0f';ctx.lineWidth=1.2;ctx.fill();ctx.stroke();
+    if(it.sq){const col=PAL[cur[it.st]];path(it.sq.map(tr));ctx.fillStyle=col;ctx.strokeStyle=col;ctx.lineWidth=Math.max(2,sc*.07);ctx.fill();ctx.stroke()}
+  }
+}
+// ---------- hàng đợi hoạt ảnh ----------
+const queue=[]; let playing=false, onAnimEnd=null;
+function msPerMove(){return 1000/(+$('spd').value)}
+function startNext(now){
+  if(anim||!queue.length)return;
+  const q=queue.shift(),name=q.name,base=name[0],def=E.MDEF[base],suf=name.slice(1);
+  const turns=suf===''?1:suf==='2'?2:3, ang=turns===3?Math.PI/2:-Math.PI/2*turns;
+  const fast=queue.length>6?Math.max(.35,6/queue.length):1;
+  anim={name,def,ang,start:now,dur:Math.max(60,msPerMove()*(turns===2?1.25:1)*fast),cb:q.cb};
+}
+function frame(now){
+  if(anim&&now-anim.start>=anim.dur){cur=E.applyName(cur,anim.name);const cb=anim.cb;anim=null;if(cb)cb();updateHL()}
+  startNext(now);
+  if(anim&&now-anim.start>=anim.dur){}
+  draw(now);fpsTick(now);requestAnimationFrame(frame);
+}
+let lastT=0,fpsAcc=[],fpsShow=0;
+function fpsTick(now){if(lastT){fpsAcc.push(now-lastT);if(fpsAcc.length>30)fpsAcc.shift();}lastT=now;fpsShow++;if(fpsShow%20===0&&fpsAcc.length){const a=fpsAcc.reduce((x,y)=>x+y,0)/fpsAcc.length;$('fps').textContent='FPS: '+Math.round(1000/a)}}
+requestAnimationFrame(frame);
+function enqueue(name,cb){queue.push({name,cb})}
+// ---------- kéo xoay góc nhìn ----------
+let drag=null;
+cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!drag)return;yaw+=(e.clientX-drag.x)*.008;pitch=Math.max(-1.45,Math.min(1.45,pitch+(e.clientY-drag.y)*.008));drag={x:e.clientX,y:e.clientY}});
+cv.addEventListener('pointerup',()=>drag=null);cv.addEventListener('dblclick',()=>{yaw=-0.62;pitch=0.5});
+// ---------- scramble ----------
+$('bScr').onclick=async()=>{
+  $('bScr').disabled=true;$('scErr').textContent='';$('status').textContent='Đang sinh scramble…';
+  try{const r=await call({cmd:'scramble'});queue.length=0;anim=null;playing=false;setScramble(r.scramble);$('status').textContent='Scramble WCA ngẫu nhiên ('+r.scramble.length+' nước) — đã áp lên cube.'}
+  catch(e){$('scErr').textContent=e.message}
+  $('bScr').disabled=false;
+};
+$('bRst').onclick=()=>{queue.length=0;anim=null;playing=false;cur=Uint8Array.from(E.SOLVED);hist=[];scrambleText='';$('scr').textContent='';clearSolution()};
+$('bApply').onclick=()=>{try{const m=E.parse($('scIn').value);$('scErr').textContent='';queue.length=0;anim=null;playing=false;cur=Uint8Array.from(E.SOLVED);setScramble(m)}catch(e){$('scErr').textContent=e.message}};
+// ---------- bàn phím ----------
+document.addEventListener('keydown',e=>{
+  const t=e.target.tagName;if(t==='INPUT'||t==='TEXTAREA'||t==='SELECT')return;
+  if(e.code==='Space'){e.preventDefault();if(!e.repeat)timerToggle();return}
+  if(e.ctrlKey||e.metaKey||e.altKey)return;
+  const k=e.key.toLowerCase();
+  if('urfdlbmesxyz'.indexOf(k)<0||k.length!==1)return;
+  const nm=(k==='m'||k==='e'||k==='s'||k==='x'||k==='y'||k==='z'?k==='m'?'M':k==='e'?'E':k==='s'?'S':k:k.toUpperCase())+(e.shiftKey?"'":'');
+  enqueue(nm,()=>{if('xyz'.indexOf(nm[0])<0){hist.push(nm)}});
+});
+// ---------- timer ----------
+let tRun=false,t0=0,tVal=0,best=null,tRaf=0;
+const fmt=ms=>{const s=ms/1000;return s>=60?Math.floor(s/60)+':'+(s%60).toFixed(2).padStart(5,'0'):s.toFixed(2)};
+function tick(){tVal=performance.now()-t0;$('tm').textContent=fmt(tVal);tRaf=requestAnimationFrame(tick)}
+function timerToggle(){
+  if(!tRun){tRun=true;t0=performance.now();$('tm').classList.add('run');$('tbtn').textContent='Stop';tick()}
+  else{tRun=false;cancelAnimationFrame(tRaf);tVal=performance.now()-t0;$('tm').textContent=fmt(tVal);$('tm').classList.remove('run');$('tbtn').textContent='Start';if(best===null||tVal<best)best=tVal;$('tbest').textContent='best '+fmt(best)}
+}
+$('tbtn').onclick=e=>{timerToggle();e.target.blur()};
+$('trst').onclick=e=>{tRun=false;cancelAnimationFrame(tRaf);tVal=0;$('tm').textContent='0.00';$('tm').classList.remove('run');$('tbtn').textContent='Start';e.target.blur()};
+// ---------- giải ----------
+let sol=null, solBase=null, solIdx=0, flat=[];
+const METH={cfop:'CFOP',zz:'ZZ',roux:'Roux',god:'God'};
+function avoidStr(){if(!hist.length||!hist.every(m=>'UDLRFB'.indexOf(m[0])>=0))return null;return E.reduce(E.invSeq(hist)).join(' ')}
+function clearSolution(){sol=null;flat=[];solIdx=0;$('res').innerHTML='';$('solErr').textContent=''}
+function renderSol(r){
+  let h='',i=0;flat=[];
+  for(const s of r.stages){
+    h+='<div class="stg"><div class="n">'+s.name+'<i>'+(s.rot?'xoay cả khối':s.count+' bước')+'</i></div><div class="mv">';
+    s.moves.forEach(m=>{h+='<span data-i="'+i+'">'+m+'</span> ';flat.push(m);i++});
+    h+='</div></div>';
+  }
+  h+='<div class="tot">Tổng: <em>'+r.total+' bước</em> ('+METH[r.method]+')'+(r.solved?'':' — <span style="color:var(--bad)">chưa giải xong!</span>')+'</div>';
+  $('res').innerHTML=h;
+  $('res').querySelectorAll('.mv span').forEach(sp=>sp.onclick=()=>gotoIdx(+sp.dataset.i+1));
+}
+function updateHL(){document.querySelectorAll('#res .mv span').forEach(sp=>{const i=+sp.dataset.i;sp.className=i<solIdx?'done':i===solIdx?'cur':''})}
+$('bSolve').onclick=async()=>{
+  $('solErr').textContent='';const b=$('bSolve');b.disabled=true;b.textContent='Đang giải…';
+  try{
+    if(isSolved(cur))throw new Error('Cube đã giải rồi — hãy scramble trước.');
+    const r=await call({cmd:'solve',colors:Array.from(cur),method:$('meth').value,cross:$('cross').value,timeMs:+$('gt').value*1000,avoid:avoidStr()});
+    sol=r;solBase=Uint8Array.from(cur);solIdx=0;renderSol(r);updateHL();
+  }catch(e){$('solErr').textContent=e.message;clearSolution()}
+  b.disabled=false;b.textContent='Giải';
+};
+$('bCmp').onclick=async()=>{
+  $('solErr').textContent='';const b=$('bCmp');b.disabled=true;b.textContent='Đang so sánh…';
+  try{
+    if(isSolved(cur))throw new Error('Cube đã giải rồi — hãy scramble trước.');
+    const rows=[];
+    for(const m of ['cfop','zz','roux','god']){const r=await call({cmd:'solve',colors:Array.from(cur),method:m,cross:$('cross').value,timeMs:+$('gt').value*1000,avoid:avoidStr()});rows.push([METH[m],r.total,r.stages.filter(s=>!s.rot).map(s=>s.name.replace(/ \(.*\)/,'')+' '+s.count).join(' · ')])}
+    $('res').innerHTML='<table><tr><th>Phương pháp</th><th>Bước</th><th>Chi tiết</th></tr>'+rows.map(r=>'<tr><td>'+r[0]+'</td><td><b>'+r[1]+'</b></td><td class="sub">'+r[2]+'</td></tr>').join('')+'</table><div class="sub" style="margin-top:6px">Bấm “Giải” với phương pháp bạn muốn để xem và phát lời giải.</div>';
+    sol=null;flat=[];
+  }catch(e){$('solErr').textContent=e.message}
+  b.disabled=false;b.textContent='So sánh cả 4';
+};
+// ---------- phát lời giải ----------
+function gotoIdx(k){ // nhảy tức thì tới nước thứ k
+  if(!sol)return;queue.length=0;anim=null;playing=false;$('bPlay').textContent='▶ Chạy';
+  cur=E.applyMoves(solBase,flat.slice(0,k));solIdx=k;updateHL();finishCheck();
+}
+function finishCheck(){if(sol&&solIdx>=flat.length&&isSolved(cur)){hist=[]}}
+function stepFwd(cb){if(!sol||solIdx>=flat.length)return false;const m=flat[solIdx];solIdx++;enqueue(m,()=>{finishCheck();cb&&cb()});updateHL();return true}
+function runLoop(){if(!playing)return;if(!stepFwd(runLoop)){playing=false;$('bPlay').textContent='▶ Chạy'}}
+$('bPlay').onclick=()=>{
+  if(!sol)return;
+  if(playing){playing=false;$('bPlay').textContent='▶ Chạy';return}
+  if(solIdx>=flat.length)gotoIdx(0);
+  playing=true;$('bPlay').textContent='⏸ Dừng';runLoop();
+};
+$('bNext').onclick=()=>{if(!sol||playing||anim||queue.length)return;stepFwd()};
+$('bPrev').onclick=()=>{if(!sol||playing||anim||queue.length||solIdx<=0)return;solIdx--;enqueue(E.invName(flat[solIdx]));updateHL()};
+$('bBegin').onclick=()=>gotoIdx(0);
+$('spd').oninput=()=>$('spdv').textContent=$('spd').value;$('gt').oninput=()=>$('gtv').textContent=$('gt').value;
+// ---------- khởi động ----------
+startWorker();
+call({cmd:'init'}).then(()=>{$('status').textContent='Sẵn sàng.';$('bSolve').disabled=false;$('bCmp').disabled=false;return call({cmd:'scramble'})}).then(r=>{setScramble(r.scramble);$('status').textContent='Sẵn sàng — scramble WCA ngẫu nhiên đã áp lên cube.'}).catch(e=>{$('status').textContent='Lỗi khởi động: '+e.message});
+window.__rubik={get cur(){return cur},E};
+})();
+</script>
+</body>
+</html>
