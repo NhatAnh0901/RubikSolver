@@ -74,7 +74,7 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}td,th{border-bottom:1
   <div class="card">
     <h3>Giải</h3>
     <div class="row"><label>Phương pháp</label>
-      <select id="meth"><option value="cfop">CFOP</option><option value="zz">ZZ</option><option value="roux">Roux</option><option value="god">God's algorithm (ít bước nhất)</option></select></div>
+      <select id="meth"><option value="cfop">CFOP</option><option value="zz">ZZ (ZBLS + ZBLL)</option><option value="roux">Roux</option><option value="god">God's algorithm (ít bước nhất)</option></select></div>
     <div class="row" style="margin-top:8px"><label>Cross / mặt dưới</label>
       <select id="cross"><option value="U">Trắng (U)</option><option value="D">Vàng (D)</option><option value="F">Xanh lá (F)</option><option value="B">Xanh dương (B)</option><option value="R">Đỏ (R)</option><option value="L">Cam (L)</option></select></div>
     <div class="row" style="margin-top:8px"><label>Thời gian God (s)</label><input type="range" id="gt" min="1" max="20" value="4"><b id="gtv">4</b></div>
@@ -88,7 +88,7 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}td,th{border-bottom:1
     <div class="row" style="margin-top:8px"><label>Tốc độ xoay</label><input type="range" id="spd" min="1" max="30" value="5"><b id="spdv">5</b><span class="sub">nước/giây</span></div>
     <div class="sub" style="margin-top:6px">Hoạt ảnh tính theo thời gian thật, mượt đến tối đa tần số quét màn hình (màn 120 Hz → 120 fps; xem số FPS ở góc trái).</div>
   </div>
-  <div class="card sub">Ghi chú: God's algorithm ở đây là thuật toán hai pha (Kociemba) tìm lời giải gần tối ưu (thường ≤ 20 bước), loại bỏ lời giải chỉ là đảo ngược scramble. Lời giải CFOP/ZZ/Roux do máy tính tìm ngắn nhất cho từng giai đoạn nên khác cách giải của người. Mỗi ký hiệu (kể cả M, r) tính là 1 bước; xoay cả khối (x, y, z) không tính.</div>
+  <div class="card sub">Ghi chú: God's algorithm ở đây là thuật toán hai pha (Kociemba) tìm lời giải gần tối ưu (thường ≤ 20 bước), loại bỏ lời giải chỉ là đảo ngược scramble. Lời giải CFOP/ZZ/Roux do máy tính tìm ngắn nhất cho từng giai đoạn nên khác cách giải của người. ZZ gồm EOLine → khối trái → cặp phải thứ nhất → ZBLS (cặp cuối, giữ EO) → ZBLL (cả tầng cuối trong một lượt, máy tìm ~11–16 bước nên có thể dùng cả F/D/B chứ không phải đúng bảng thuật toán ZBLL của người). Mỗi ký hiệu (kể cả M, r) tính là 1 bước; xoay cả khối (x, y, z) không tính.</div>
 </aside>
 <script id="engine">(function (G) {
 'use strict';
@@ -530,22 +530,87 @@ function blockHs(edges, corners, MV) {
   for (const e of edges) hs.push({ ids: FLAT(corners.map(cornerIds)).concat(edgeIds(e)), MV });
   return hs;
 }
+// ----- tìm kiếm trên cubie (cho ZBLS) + gặp nhau ở giữa (cho ZBLL) -----
+const okFace = (m, last) => { if (last < 0) return true; const fa = (m / 3) | 0, fb = (last / 3) | 0; if (fa === fb) return false; if (fa % 3 === fb % 3 && fa < fb) return false; return true; };
+function projTable(proj, mvIdx) {
+  const tab = new Map(), c0 = ident(); tab.set(proj(c0), 0); let fr = [c0], d = 0;
+  while (fr.length) { const nx = []; d++; for (const c of fr) for (const m of mvIdx) { const n = mult(c, MC[m]), k = proj(n); if (!tab.has(k)) { tab.set(k, d); nx.push(n); } } fr = nx; }
+  return tab;
+}
+function idaCubie(c0, mvIdx, goal, hs, maxD, timeMs) {
+  const deadline = Date.now() + (timeMs || 15000); let nodes = 0;
+  for (let D = 0; D <= maxD; D++) {
+    const path = [];
+    const dfs = (c, left, last) => {
+      for (const h of hs) { const v = h.tab.get(h.proj(c)); if (v === undefined || v > left) return false; }
+      if (left === 0) return goal(c);
+      if ((++nodes & 0x3FFF) === 0 && Date.now() > deadline) throw new Error('hết thời gian');
+      for (const m of mvIdx) { if (!okFace(m, last)) continue; path.push(m); if (dfs(mult(c, MC[m]), left - 1, m)) return true; path.pop(); }
+      return false;
+    };
+    if (dfs(c0, D, -1)) return path.map(m => MN18[m]);
+  }
+  return null;
+}
+const pairProj = (j, e) => c => { const i = c.cp.indexOf(j), k = c.ep.indexOf(e); return ((i * 3 + c.co[i]) * 12 + k) * 2 + c.eo[k]; };
+const f2lDone = c => { for (let i = 4; i < 8; i++) if (c.cp[i] !== i || c.co[i]) return false; for (let i = 4; i < 12; i++) if (c.ep[i] !== i) return false; return c.eo.every(v => v === 0); };
+const ZB_SLOTC = [0, 1, 2, 3, 4, 7], ZB_SLOTE = [0, 1, 2, 3, 4, 8, 11];
+const zbKey = c => { let s = ''; for (const i of ZB_SLOTC) s += String.fromCharCode(48 + c.cp[i] * 3 + c.co[i]); for (const i of ZB_SLOTE) s += String.fromCharCode(48 + c.ep[i] * 2 + c.eo[i]); return s; };
+const RU = [0, 1, 2, 3, 4, 5]; // U U2 U' R R2 R' theo MN18: U=0..2, R=3..5
+let ZBB = null;
+function zbBack() {
+  if (ZBB) return ZBB;
+  const map = new Map(), c0 = ident(); map.set(zbKey(c0), { d: 0, m: -1, p: null }); let fr = [[c0, -1]];
+  for (let d = 1; d <= 10; d++) {
+    const nx = [];
+    for (const [c, last] of fr) { const kp = zbKey(c); for (const m of RU) { if (!okFace(m, last)) continue; const n = mult(c, MC[m]), k = zbKey(n); if (!map.has(k)) { map.set(k, { d, m, p: kp }); nx.push([n, m]); } } }
+    fr = nx;
+  }
+  return (ZBB = map);
+}
+const invIdx = m => { const f = (m / 3) | 0, p = m % 3; return f * 3 + (p === 0 ? 2 : p === 2 ? 0 : 1); };
+function zbll(c0) { // cả LL (EO + F2L đã xong) trong một lượt: tìm gần tối ưu bằng hai pha
+  const r = twoPhase(c0, { maxLen: 17, target: 12, timeMs: 1500 }) || twoPhase(c0, { maxLen: 24, timeMs: 4000 });
+  return r;
+}
 function solveZZ(S0) {
   const stages = [], R = mkRunner(S0, stages), M = macros();
   R.add('EOLine', solveEOLine(R.cubie()));
   const line = FLAT([5, 7].map(edgeIds));
-  const sides = [['F2L trái', [6, 9, 10], [5, 6], 'LRU'], ['F2L phải', [4, 8, 11], [4, 7], 'RU']];
+  // khối trái: <L,R,U>
   let keep = line.slice();
-  for (const [nm, edges, corners, bases] of sides) {
-    const goal = keep.concat(FLAT(edges.map(edgeIds)), FLAT(corners.map(cornerIds)));
+  {
+    const edges = [6, 9, 10], corners = [5, 6], goal = keep.concat(FLAT(edges.map(edgeIds)), FLAT(corners.map(cornerIds)));
     let r = null;
-    try { const MV = mdesc(bases.split(''), 'ULR'.split('')); r = ida(R.S, [{ goal, hs: blockHs(edges, corners, MV) }], MV, 16, 15000); } catch (e) { r = null; }
-    if (!r) { const MV = HTM; r = ida(R.S, [{ goal, hs: blockHs(edges, corners, MV) }], MV, 14, 20000); }
-    if (!r) throw new Error('ZZ F2L không tìm được lời giải');
-    R.add(nm, r.moves); keep = goal;
+    try { const MV = mdesc(['L', 'R', 'U'], ['U', 'L', 'R']); r = ida(R.S, [{ goal, hs: blockHs(edges, corners, MV) }], MV, 16, 15000); } catch (e) { r = null; }
+    if (!r) r = ida(R.S, [{ goal, hs: blockHs(edges, corners, HTM) }], HTM, 14, 20000);
+    if (!r) throw new Error('ZZ F2L trái: không tìm được lời giải');
+    R.add('F2L trái (khối 1×2×3)', r.moves); keep = goal;
   }
-  macroStage(R, 'OCLL', M.ocll, projOCLL, c => c.co.slice(0, 4).every(v => v === 0));
-  macroStage(R, 'PLL', M.pll, projPLL, llGoalPLL);
+  // cặp phải thứ nhất (cùng cạnh DR): <R,U>
+  const SL = [[4, 8], [7, 11]];
+  const MVRU = mdesc(['U', 'R'], ['U', 'R']);
+  let first = -1;
+  {
+    const cands = SL.map(([cj, e], k) => { const pid = edgeIds(4).concat(cornerIds(cj), edgeIds(e)); return { k, goal: keep.concat(pid), hs: [{ ids: pid, MV: MVRU }] }; });
+    const r = ida(R.S, cands, MVRU, 14, 15000); if (!r) throw new Error('ZZ F2L phải: không tìm được lời giải');
+    R.add('F2L phải (cặp 1 + cạnh DR)', r.moves); first = r.cand.k; keep = r.cand.goal;
+  }
+  // ZBLS: cặp cuối, giữ EO, được dùng U,R,F
+  const [lj, le] = SL[1 - first]; let zbls = null;
+  try {
+    const mv = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+    zbls = idaCubie(R.cubie(), mv, f2lDone, [{ proj: pairProj(lj, le), tab: projTable(pairProj(lj, le), mv) }, { proj: flipOf, tab: projTable(flipOf, mv) }], 13, 20000);
+  } catch (e) { zbls = null; }
+  if (!zbls) { // dự phòng: <R,U>
+    const pid = cornerIds(lj).concat(edgeIds(le)), r = ida(R.S, [{ goal: keep.concat(pid), hs: [{ ids: pid, MV: MVRU }] }], MVRU, 14, 15000);
+    if (!r) throw new Error('ZBLS: không tìm được lời giải'); zbls = r.moves;
+  }
+  R.add('ZBLS (cặp cuối, giữ EO)', zbls);
+  // ZBLL: cả LL trong một lượt (<R,U>)
+  let z = null; try { z = zbll(R.cubie()); } catch (e) { z = null; }
+  if (z) R.add('ZBLL', z);
+  else { macroStage(R, 'OCLL', M.ocll, projOCLL, c => c.co.slice(0, 4).every(v => v === 0)); macroStage(R, 'PLL', M.pll, projPLL, llGoalPLL); }
   return stages;
 }
 // ----- Roux -----
@@ -613,7 +678,7 @@ function handle(msg, emit) {
     if (msg.cmd === 'solve') return Object.assign({ id: msg.id }, solve(msg.colors, msg.method, msg));
   } catch (e) { return { id: msg.id, error: String(e.message || e) }; }
 }
-const API = { parse, applyName, applyMoves, invName, invSeq, reduce, SOLVED, SRC, DST, SP, SN, MDEF, toCubie, cubieValid, MC, mult, twoPhase, randomCubie, wcaScramble, solve, handle, initTP, macros, cubieFromIds, cubieToIds, prepare, MN18, ident, solveCFOP, solveZZ, solveRoux, SLOT, rot };
+const API = { zbll, parse, applyName, applyMoves, invName, invSeq, reduce, SOLVED, SRC, DST, SP, SN, MDEF, toCubie, cubieValid, MC, mult, twoPhase, randomCubie, wcaScramble, solve, handle, initTP, macros, cubieFromIds, cubieToIds, prepare, MN18, ident, solveCFOP, solveZZ, solveRoux, SLOT, rot };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else G.RubikEngine = API;
 })(typeof self !== 'undefined' ? self : globalThis);
 </script>
